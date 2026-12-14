@@ -20,7 +20,7 @@ La constitución fija el stack (React + Tailwind, Node.js + Express, SQLite con 
 
 ## 3. Manejo de zona horaria y determinación de "pasado / en curso / futuro"
 
-- **Decision**: Almacenar `slot_date` (`YYYY-MM-DD`) y `start_hour` (0–23). Obtener la hora actual del club con `Intl.DateTimeFormat` en `America/Bogota` y comparar tuplas de fecha+hora (misma zona, comparación lexicográfica), sin conversiones de offset manuales. Un bloque es pasado si su inicio ya ocurrió, en curso si `inicio <= ahora < fin`, y futuro si `inicio > ahora`. El bloque de las 23:00 termina a las 00:00 del día siguiente.
+- **Decision**: Almacenar `slot_date` (`YYYY-MM-DD`) y `start_hour` (7–21, ventana operativa 07:00–22:00). Obtener la hora actual del club con `Intl.DateTimeFormat` en `America/Bogota` y comparar tuplas de fecha+hora (misma zona, comparación lexicográfica), sin conversiones de offset manuales. Un bloque es pasado si su inicio ya ocurrió, en curso si `inicio <= ahora < fin`, y futuro si `inicio > ahora`. El último bloque, 21:00–22:00, termina a las 22:00 del mismo día; no hay bloques de 22:00 a 07:00.
 - **Rationale**: América/Bogota no aplica horario de verano (UTC−5 fijo), y comparar la hora de pared en la misma zona evita errores de offset de 5 horas típicos al usar `Date`/UTC directamente. El estado se calcula en el servidor y nunca se confía en el reloj del cliente.
 - **Alternatives considered**: Guardar timestamps UTC calculados en el navegador (rechazado: el cliente no es confiable y la hora del club es la referencia); librería completa de zonas horarias (rechazada por YAGNI: una zona fija no lo justifica).
 
@@ -50,14 +50,14 @@ La constitución fija el stack (React + Tailwind, Node.js + Express, SQLite con 
 
 ## 8. Validación de solicitudes
 
-- **Decision**: Funciones de validación explícitas en `backend/src/utils/validation.ts` (cancha perteneciente al catálogo, fecha `YYYY-MM-DD` válida, `startHour` entero 0–23, correo con formato válido, contraseña ≥ 8). Los errores se lanzan como `HttpError` con código semántico y mensaje en español.
+- **Decision**: Funciones de validación explícitas en `backend/src/utils/validation.ts` (cancha perteneciente al catálogo, fecha `YYYY-MM-DD` válida, `startHour` entero 7–21 — fuera de la ventana 07:00–22:00 se rechaza con HTTP 400, FR-020 —, correo con formato válido, contraseña ≥ 8). Los errores se lanzan como `HttpError` con código semántico y mensaje en español.
 - **Rationale**: Pocos endpoints y reglas acotadas; mantener cero dependencias innecesarias cumple el principio YAGNI. El middleware central de errores evita filtrar stack traces.
 - **Alternatives considered**: Zod (válido pero innecesario para cuatro endpoints); validación ad hoc dispersa (rechazada: duplicación e inconsistencias).
 
 ## 9. Frontend: estructura, estado y calendario
 
 - **Decision**: React 18 con Vite + Tailwind CSS y React Router. Cliente `fetch` propio con `credentials: 'include'`; hooks `useSession`, `useAvailability`, `useMyReservations`. Calendario mensual propio (grid de 7 columnas) construido con utilidades de fecha nativas y Tailwind, sin librería de datepicker. Rutas protegidas que redirigen a `/login` si no hay sesión.
-- **Rationale**: Componentes funcionales con Hooks (exigido por la constitución), sin introducir un gestor de estado global ni librerías de UI para un producto pequeño. La grilla de 24 bloques se renderiza como botones con los estados "Disponible", "Reservado" o no reservable (pasado).
+- **Rationale**: Componentes funcionales con Hooks (exigido por la constitución), sin introducir un gestor de estado global ni librerías de UI para un producto pequeño. La grilla de 15 bloques (07:00–22:00) se renderiza como botones con los estados "Disponible", "Reservado" o no reservable (pasado); los bloques de 22:00 a 07:00 no se renderizan.
 - **Alternatives considered**: Redux/React Query (rechazados: sobreingeniería para esta escala); librería de calendario (rechazada: el requisito es un calendario simple de selección de fecha).
 
 ## 10. Testing
@@ -74,9 +74,15 @@ La constitución fija el stack (React + Tailwind, Node.js + Express, SQLite con 
 
 ## 12. Manejo de errores y mensajes
 
-- **Decision**: Formato uniforme de error `{ "error": { "code": string, "message": string } }` con mensajes en español. Códigos: 400 (validación, fecha pasada, segunda reserva futura, cancha inválida), 401 (sin sesión o sesión expirada), 403 (reserva ajena), 404 (reserva inexistente), 409 (colisión o cancelación no permitida). El frontend muestra `message` y nunca detalles técnicos.
+- **Decision**: Formato uniforme de error `{ "error": { "code": string, "message": string } }` con mensajes en español. Códigos: 400 (validación, fecha pasada, horario fuera de 07:00–22:00, segunda reserva futura, cancha inválida), 401 (sin sesión o sesión expirada), 403 (reserva ajena), 404 (reserva inexistente), 409 (colisión o cancelación no permitida). El frontend muestra `message` y nunca detalles técnicos.
 - **Rationale**: Cumple la constitución (400/401/409 semánticos) y el requisito de no exponer errores crudos.
 - **Alternatives considered**: Mensajes técnicos crudos (prohibido); errores por campo en formato distinto (innecesario para la UI actual).
+
+## 13. Ventana operativa 07:00–22:00 (FR-007, FR-020)
+
+- **Decision**: La grilla muestra exactamente 15 bloques con inicio entre 07:00 y 21:00 (último bloque 21:00–22:00). El backend valida el mismo rango y rechaza con HTTP 400 cualquier `startHour` anterior a 7 o a partir de 22, aunque la solicitud se haga directamente contra la API y no desde la grilla.
+- **Rationale**: Es la clarificación del usuario (solo 7am–10pm; nada de 10pm a 6am en las opciones) reforzada en el backend, que es la autoridad final según los principios II y III de la constitución. Un `CHECK (start_hour BETWEEN 7 AND 21)` en SQLite añade una segunda línea de defensa sin costo.
+- **Alternatives considered**: Solo ocultar bloques en el frontend (rechazado: una solicitud directa a la API podría reservar de noche, contra FR-020/SC-009); incluir el bloque de las 22:00 como último inicio (rechazado: terminaría a las 23:00, fuera del cierre a las 22:00); incluir el bloque de las 06:00 (rechazado: la ventana abre a las 07:00).
 
 ---
 
@@ -86,7 +92,7 @@ La constitución fija el stack (React + Tailwind, Node.js + Express, SQLite con 
 |------|----------|
 | Colisiones | Transacción `BEGIN IMMEDIATE` + índice único parcial + HTTP 409 |
 | Una reserva futura | Verificación transaccional del estado derivado "futura" |
-| Tiempo | Fecha + hora entera; comparación en hora de pared de America/Bogota |
+| Tiempo | Fecha + hora entera 7–21 (07:00–22:00); comparación en hora de pared de America/Bogota; rechazo backend fuera de ventana (FR-020) |
 | Sesión | Token opaco en cookie httpOnly + tabla SQLite, 7 días deslizantes |
 | Contraseñas | bcryptjs (costo 10), mínimo 8 caracteres |
 | Datos | better-sqlite3, SQL puro, WAL, FK activas |

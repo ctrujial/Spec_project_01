@@ -8,7 +8,7 @@ Guía de validación end-to-end de la feature. Los detalles de modelo y contrato
 
 ## Prerrequisitos
 
-- Node.js 20 LTS o superior y npm.
+- Node.js >= 22.5 y npm (el backend usa `node:sqlite`; ver T048 en tasks.md).
 - Windows, macOS o Linux.
 - Puerto libre para el backend (por defecto `3001`) y para Vite (por defecto `5173`).
 
@@ -52,10 +52,10 @@ npm run test --workspace frontend   # solo componentes (React Testing Library)
 ### V2 — Disponibilidad (User Story 2)
 
 1. Autenticado, selecciona una cancha (deben aparecer exactamente 5) y una fecha futura.
-2. Observa la grilla: exactamente 24 bloques, de 00:00 a 23:00, cada uno "Disponible" o "Reservado".
+2. Observa la grilla: exactamente 15 bloques, con inicio de 07:00 a 21:00 (07:00–22:00 en total), cada uno "Disponible" o "Reservado". No debe aparecer ningún bloque de 22:00 a 07:00.
 3. Selecciona una fecha pasada → los bloques transcurridos no son reservables.
 
-**Resultado esperado**: grilla completa y coherente; una fecha futura sin reservas muestra 24 bloques disponibles. La respuesta debe llegar en menos de 2 s (SC-002).
+**Resultado esperado**: grilla completa y coherente; una fecha futura sin reservas muestra 15 bloques disponibles. La respuesta debe llegar en menos de 2 s (SC-002).
 
 ### V3 — Creación de reserva y colisión (User Story 3)
 
@@ -63,7 +63,8 @@ npm run test --workspace frontend   # solo componentes (React Testing Library)
 2. Abre dos navegadores (o dos sesiones) y confirma el mismo bloque simultáneamente → solo una reserva se crea; la otra recibe "La cancha ya fue reservada en este horario" (HTTP 409).
 3. Intenta reservar un bloque pasado → rechazo con mensaje claro (HTTP 400).
 4. Crea una segunda reserva futura con el mismo usuario → rechazo indicando que debe cancelar o consumir la actual.
-5. Reserva el bloque de 23:00 → el fin mostrado es 00:00 del día siguiente.
+5. Reserva el último bloque, 21:00 → el fin mostrado es 22:00 del mismo día y no se ofrece ningún bloque con inicio a las 22:00.
+6. Fuera de la UI, envía `POST /api/reservations` con `startHour` 22 (o 6) → el backend responde HTTP 400 y no se crea ninguna reserva (FR-020 / SC-009).
 
 **Prueba automatizada de concurrencia** (SC-003): la suite de integración dispara 50 `POST /api/reservations` simultáneos sobre el mismo bloque y espera exactamente 1 respuesta `201` y 49 respuestas `409`.
 
@@ -76,7 +77,8 @@ npm run test --workspace frontend   # solo componentes (React Testing Library)
 
 ### V5 — Casos límite
 
-- Todos los bloques de una fecha reservados → los 24 aparecen "Reservados".
+- Todos los bloques de una fecha reservados → los 15 aparecen "Reservados".
+- Solicitud directa a la API con horario de 22:00–23:00 o 06:00–07:00 → HTTP 400, sin crear reserva.
 - Sesión eliminada mientras se confirma → no se crea la reserva y se pide iniciar sesión.
 - `courtId` fuera del catálogo → HTTP 400.
 - Correo con mayúsculas/minúsculas distintas → tratado como duplicado.
@@ -93,3 +95,4 @@ npm run test --workspace frontend   # solo componentes (React Testing Library)
 | SC-006 | Cancelación de una reserva futura en pocos clics |
 | SC-007 | 100% de reservas en fechas/horas pasadas rechazadas |
 | SC-008 | 100% de accesos a reservas ajenas denegados |
+| SC-009 | 100% de intentos fuera de 07:00–22:00 (incluidos contra el backend) rechazados con HTTP 400 |

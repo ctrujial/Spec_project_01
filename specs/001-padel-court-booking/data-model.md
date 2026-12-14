@@ -63,16 +63,16 @@ Base de datos: SQLite local (`db/padel.db`), SQL puro con `better-sqlite3`. Fech
 | `user_id` | INTEGER | NOT NULL, FK → `users(id)` |
 | `court_id` | INTEGER | NOT NULL, FK → `courts(id)` |
 | `slot_date` | TEXT | NOT NULL, `YYYY-MM-DD` |
-| `start_hour` | INTEGER | NOT NULL, CHECK entre 0 y 23 |
+| `start_hour` | INTEGER | NOT NULL, CHECK entre 7 y 21 (ventana 07:00–22:00) |
 | `status` | TEXT | NOT NULL, CHECK IN ('active', 'cancelled'), default 'active' |
 | `created_at` | TEXT | NOT NULL |
 | `cancelled_at` | TEXT | NULL, solo si `status = 'cancelled'` |
 
 **Restricciones de integridad**:
-- `CHECK (start_hour BETWEEN 0 AND 23)`.
+- `CHECK (start_hour BETWEEN 7 AND 21)` — solo la ventana operativa 07:00–22:00 (FR-020); el backend además valida el rango y responde HTTP 400 fuera de él.
 - Índice único parcial: `UNIQUE (court_id, slot_date, start_hour) WHERE status = 'active'` → impide doble reserva del mismo bloque (Principio III).
 - `CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL))`.
-- El bloque dura exactamente una hora: `start_hour` → `start_hour + 1` (23 → 00:00 del día siguiente).
+- El bloque dura exactamente una hora: `start_hour` → `start_hour + 1` (07:00→08:00 … 21:00→22:00, todos dentro del mismo día).
 
 **Relaciones**: N reservas → 1 usuario; N reservas → 1 cancha. Un usuario solo puede ver/cancelar sus propias reservas (FR-004).
 
@@ -97,7 +97,8 @@ Sea `inicio` = fecha+hora del bloque y `fin` = inicio + 1 hora, en America/Bogot
 |-------|-----------|---------------------------|
 | Una sola reserva futura activa por usuario | FR-013 | Dentro de la transacción de creación: si existe reserva `active` con `inicio > ahora`, rechazar con HTTP 400 |
 | Sin reservas en el pasado | FR-012 | Comparar inicio del bloque con la hora actual del club antes de insertar; HTTP 400 |
-| Solo bloques enteros de una hora | FR-011 | `startHour` entero 0–23; no se aceptan rangos ni minutos |
+| Solo bloques enteros de una hora | FR-011 | `startHour` entero 7–21; no se aceptan rangos ni minutos |
+| Ventana operativa 07:00–22:00 | FR-007, FR-020 | Grilla de 15 bloques (inicios 07:00–21:00); backend rechaza con HTTP 400 inicios < 07:00 o ≥ 22:00 y `CHECK` en BD entre 7 y 21 |
 | Solo canchas del catálogo | FR-019 | Verificar `court_id` contra `courts`; HTTP 400 |
 | Re-validación antes de confirmar | FR-010 | La transacción re-verifica el bloque e inserta atómicamente; colisión → HTTP 409 |
 | Propiedad de la reserva | FR-004, SC-008 | Filtrar por `user_id` de la sesión; acceso ajeno → HTTP 403 (o 404 si no se desea revelar existencia) |
@@ -130,7 +131,7 @@ CREATE TABLE reservations (
   user_id INTEGER NOT NULL REFERENCES users(id),
   court_id INTEGER NOT NULL REFERENCES courts(id),
   slot_date TEXT NOT NULL,
-  start_hour INTEGER NOT NULL CHECK (start_hour BETWEEN 0 AND 23),
+  start_hour INTEGER NOT NULL CHECK (start_hour BETWEEN 7 AND 21),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cancelled')),
   created_at TEXT NOT NULL,
   cancelled_at TEXT,
@@ -144,10 +145,10 @@ CREATE UNIQUE INDEX ux_reservations_active_slot
 
 ## Disponibilidad (vista derivada)
 
-Para una cancha y fecha, la grilla contiene exactamente 24 entradas (hora 0 a 23). Estado de cada bloque, con precedencia:
+Para una cancha y fecha, la grilla contiene exactamente 15 entradas (horas 7 a 21; 07:00–22:00). Los horarios de 22:00 a 07:00 no aparecen en las opciones (FR-007). Estado de cada bloque, con precedencia:
 
 1. `reserved`: existe reserva `active` para esa cancha, fecha y hora.
 2. `past`: el inicio del bloque ya ocurrió (no reservable).
 3. `available`: en otro caso.
 
-Una fecha futura sin reservas muestra 24 bloques `available`; una fecha pasada muestra bloques `past` (o `reserved` si hubiera reservas históricas activas no canceladas).
+Una fecha futura sin reservas muestra 15 bloques `available`; una fecha pasada muestra bloques `past` (o `reserved` si hubiera reservas históricas activas no canceladas).

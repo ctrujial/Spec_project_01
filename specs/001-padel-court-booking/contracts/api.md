@@ -34,9 +34,9 @@ type Reservation = {
   courtId: number;
   courtName: string;
   date: string;        // YYYY-MM-DD
-  startHour: number;   // 0..23
+  startHour: number;   // 7..21 (ventana operativa 07:00–22:00)
   startTime: string;   // "HH:00"
-  endTime: string;     // "HH:00" (00:00 del día siguiente si startHour = 23)
+  endTime: string;     // "HH:00" (21:00 → "22:00")
   state: ReservationState;
 };
 ```
@@ -88,7 +88,7 @@ Devuelve la sesión actual.
 
 ### `GET /api/availability?courtId=1&date=2026-12-10`
 
-Devuelve la grilla de 24 bloques de una hora para la cancha y fecha indicadas.
+Devuelve la grilla de 15 bloques de una hora (07:00–22:00) para la cancha y fecha indicadas. No se incluyen bloques de 22:00 a 07:00.
 
 **Respuestas**:
 - `200 OK`:
@@ -98,9 +98,9 @@ Devuelve la grilla de 24 bloques de una hora para la cancha y fecha indicadas.
   "court": { "id": 1, "name": "Cancha Laureles" },
   "date": "2026-12-10",
   "slots": [
-    { "startHour": 0, "startTime": "00:00", "endTime": "01:00", "status": "available" },
-    { "startHour": 1, "startTime": "01:00", "endTime": "02:00", "status": "reserved" },
-    { "startHour": 2, "startTime": "02:00", "endTime": "03:00", "status": "past" }
+    { "startHour": 7, "startTime": "07:00", "endTime": "08:00", "status": "available" },
+    { "startHour": 8, "startTime": "08:00", "endTime": "09:00", "status": "reserved" },
+    { "startHour": 9, "startTime": "09:00", "endTime": "10:00", "status": "past" }
   ]
 }
 ```
@@ -108,7 +108,7 @@ Devuelve la grilla de 24 bloques de una hora para la cancha y fecha indicadas.
 - `400` → `courtId` fuera del catálogo, fecha con formato inválido (`INVALID_COURT`, `INVALID_DATE`)
 - `401` → sin sesión
 
-**Reglas**: `slots` siempre contiene exactamente 24 elementos (horas 0–23). Precedencia del estado: `reserved` > `past` > `available`.
+**Reglas**: `slots` siempre contiene exactamente 15 elementos (horas 7–21; el último es 21:00–22:00). Nunca se devuelven bloques con inicio ≥ 22:00 ni < 07:00 (FR-007). Precedencia del estado: `reserved` > `past` > `available`.
 
 ---
 
@@ -116,13 +116,13 @@ Devuelve la grilla de 24 bloques de una hora para la cancha y fecha indicadas.
 
 ### `POST /api/reservations`
 
-Crea una reserva sobre un bloque de una hora. El backend re-valida disponibilidad, hora futura y regla de reserva única dentro de una transacción atómica.
+Crea una reserva sobre un bloque de una hora. El backend re-valida disponibilidad, ventana operativa 07:00–22:00 (FR-020), hora futura y regla de reserva única dentro de una transacción atómica.
 
 **Body**: `{ "courtId": 1, "date": "2026-12-10", "startHour": 14 }`
 
 **Respuestas**:
 - `201 Created` → `{ "reservation": { "id": 7, "courtId": 1, "courtName": "Cancha Laureles", "date": "2026-12-10", "startHour": 14, "startTime": "14:00", "endTime": "15:00", "state": "future" } }`
-- `400` → cancha inválida, fecha/hora inválida, bloque pasado o usuario con reserva futura activa (`INVALID_COURT`, `INVALID_DATE`, `INVALID_HOUR`, `PAST_SLOT`, `ACTIVE_RESERVATION_EXISTS`)
+- `400` → cancha inválida, fecha/hora inválida, horario fuera de 07:00–22:00 (inicio < 07:00 o ≥ 22:00), bloque pasado o usuario con reserva futura activa (`INVALID_COURT`, `INVALID_DATE`, `INVALID_HOUR`, `PAST_SLOT`, `ACTIVE_RESERVATION_EXISTS`)
 - `401` → sin sesión
 - `409` → el bloque ya fue reservado (`SLOT_TAKEN`, "La cancha ya fue reservada en este horario.")
 
@@ -167,6 +167,6 @@ Cancela una reserva futura propia.
 | FR-003, FR-004 | Middleware de sesión + `GET /api/reservations/mine`, `POST /api/reservations/:id/cancel` |
 | FR-005, FR-019 | `GET /api/courts`, `GET /api/availability`, `POST /api/reservations` |
 | FR-006, FR-007, FR-008 | `GET /api/availability` |
-| FR-009, FR-010, FR-011, FR-012, FR-013 | `POST /api/reservations` |
+| FR-009, FR-010, FR-011, FR-012, FR-013, FR-020 | `POST /api/reservations` |
 | FR-014, FR-015 | `GET /api/reservations/mine` |
 | FR-016, FR-017, FR-018 | `POST /api/reservations/:id/cancel` |

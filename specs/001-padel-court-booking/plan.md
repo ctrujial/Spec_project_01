@@ -6,13 +6,13 @@
 
 ## Summary
 
-Aplicación web de reservas de canchas de pádel con autenticación de usuarios, exploración de disponibilidad por cancha y fecha (24 bloques horarios), creación de reservas con prevención atómica de colisiones, regla de una sola reserva futura activa por usuario y panel de gestión de reservas propias (futuras, en curso, pasadas y canceladas).
+Aplicación web de reservas de canchas de pádel con autenticación de usuarios, exploración de disponibilidad por cancha y fecha (15 bloques horarios, de 07:00 a 22:00), creación de reservas con prevención atómica de colisiones, regla de una sola reserva futura activa por usuario y panel de gestión de reservas propias (futuras, en curso, pasadas y canceladas).
 
 Enfoque técnico: frontend React + Tailwind CSS, backend Node.js + Express y base de datos SQLite local (`padel.db`) mediante `better-sqlite3`, todo en TypeScript y con la estructura plana `/frontend`, `/backend`, `/db` que exige la constitución. La integridad de las reservas se garantiza en la base de datos con transacciones `BEGIN IMMEDIATE` y un índice único parcial sobre el bloque activo, mapeando la colisión a HTTP 409.
 
 ## Technical Context
 
-**Language/Version**: TypeScript 5.x; Node.js 20 LTS; React 18
+**Language/Version**: TypeScript 7.x (actualización aprobada sobre 5.x; ver T051); Node.js >=22.5 por `node:sqlite` (ver T048); React 18
 
 **Primary Dependencies**: Backend: Express 4, `better-sqlite3`, `bcryptjs`, `cookie-parser`. Frontend: React 18, React Router, Tailwind CSS. Tooling: Vite, `tsx`, `concurrently`, npm workspaces.
 
@@ -26,9 +26,9 @@ Enfoque técnico: frontend React + Tailwind CSS, backend Node.js + Express y bas
 
 **Performance Goals**: Grilla de disponibilidad servida en menos de 2 s (SC-002); 50 intentos simultáneos sobre el mismo bloque producen exactamente 1 reserva (SC-003).
 
-**Constraints**: Estructura plana `/frontend`, `/backend`, `/db`; códigos HTTP semánticos (400, 401, 409); sin ORMs pesados; zona horaria America/Bogota; bloques enteros de una hora (00:00–23:00); sesión persistente de 7 días renovada con el uso; sin exponer errores crudos al usuario.
+**Constraints**: Estructura plana `/frontend`, `/backend`, `/db`; códigos HTTP semánticos (400, 401, 409); sin ORMs pesados; zona horaria America/Bogota; bloques enteros de una hora únicamente entre 07:00 y 22:00 (inicios 07:00–21:00), con rechazo en backend HTTP 400 fuera de esa ventana (FR-020); sesión persistente de 7 días renovada con el uso; sin exponer errores crudos al usuario.
 
-**Scale/Scope**: Un club, cinco canchas fijas, 24 bloques por cancha y día; base de usuarios pequeña.
+**Scale/Scope**: Un club, cinco canchas fijas, 15 bloques por cancha y día (07:00–22:00); base de usuarios pequeña.
 
 ## Constitution Check
 
@@ -37,7 +37,7 @@ Enfoque técnico: frontend React + Tailwind CSS, backend Node.js + Express y bas
 | Principio / Regla | Cumplimiento en el plan | Estado |
 |-------------------|-------------------------|--------|
 | I. Catálogo Cerrado de Canchas | Tabla `courts` sembrada con exactamente 5 canchas, sin endpoints de escritura; cancha desconocida → HTTP 400 | PASS |
-| II. Bloques de Tiempo en Formato 24 Horas | `startHour` entero 0–23; validación de rango, hora entera y fecha `YYYY-MM-DD`; inválidos → HTTP 400 | PASS |
+| II. Bloques de Tiempo en Formato 24 Horas | `startHour` entero 7–21 (ventana operativa 07:00–22:00); validación de rango, hora entera y fecha `YYYY-MM-DD`; fuera de ventana o inválidos → HTTP 400 (FR-007, FR-020) | PASS |
 | III. Prevención de Colisiones (NON-NEGOTIABLE) | Transacción `BEGIN IMMEDIATE` + índice único parcial `(court_id, slot_date, start_hour) WHERE status='active'`; colisión → HTTP 409 con mensaje amigable | PASS |
 | IV. Autenticación Obligatoria | Middleware de sesión en todas las rutas de canchas/disponibilidad/reservas; sin sesión → HTTP 401 y redirección en frontend | PASS |
 | V. Estructura Plana y Simplicidad | Carpetas `/frontend`, `/backend`, `/db`; componentes funcionales con Hooks; sin Clean Architecture ni ORM; solo lo documentado en `spec.md` | PASS |
@@ -45,7 +45,7 @@ Enfoque técnico: frontend React + Tailwind CSS, backend Node.js + Express y bas
 | Estilo y Manejo de Errores | Errores centralizados en middleware, mensajes amigables en español, 400/401/409 semánticos, sin stack traces al usuario | PASS |
 | Alcance (Naturaleza del Proyecto) | Solo autenticación y gestión de reservas; sin pagos, perfiles complejos ni administración de canchas | PASS |
 
-**Resultado**: sin violaciones. No se requiere justificación en Complexity Tracking.
+**Resultado**: sin violaciones. No se requiere justificación en Complexity Tracking. Re-evaluado tras Phase 1 (data-model, contracts y quickstart): PASS — la ventana 07:00–22:00 se refuerza en backend (FR-020) y no introduce complejidad adicional ni excepciones a la constitución.
 
 ## Project Structure
 
